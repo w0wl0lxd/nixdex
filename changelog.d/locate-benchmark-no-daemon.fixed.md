@@ -1,0 +1,1 @@
+- Pass `--no-daemon` and `NIXDEX_NO_DAEMON=1` in the locate benchmark so `nixdex locate` does not auto-spawn a background daemon that OOMs the GitHub Actions runner while building sidecars for the upstream prebuilt index.
