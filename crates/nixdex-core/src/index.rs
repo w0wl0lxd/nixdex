@@ -187,7 +187,7 @@ impl IndexBuilder {
                 .await
                 .map_err(|source| Error::CreateFile {
                     path: path.clone(),
-                    source: Box::new(source),
+                    source,
                 })?;
             let mut writer = BufWriter::new(file);
             let mut rx = rx;
@@ -198,19 +198,19 @@ impl IndexBuilder {
                     .await
                     .map_err(|source| Error::WriteFile {
                         path: path.clone(),
-                        source: Box::new(source),
+                        source,
                     })?;
                 writer
                     .write_all(b"\n")
                     .await
                     .map_err(|source| Error::WriteFile {
                         path: path.clone(),
-                        source: Box::new(source),
+                        source,
                     })?;
             }
             writer.flush().await.map_err(|source| Error::WriteFile {
                 path: path.clone(),
-                source: Box::new(source),
+                source,
             })?;
             Ok(())
         })

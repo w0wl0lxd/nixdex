@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use clap::{CommandFactory, Parser};
 use clap_complete::{Shell, generate, generate_to};
 use color_eyre::eyre::WrapErr;
-use tracing_subscriber::EnvFilter;
 
 use nixdex_cli::{index, locate, tui};
 use nixdex_core::package_search::{SearchDb, SearchField, SearchSort};
@@ -1073,7 +1072,7 @@ async fn download_sidecar_with_retry(
         .user_agent(concat!("nixdex/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(30))
         .build()
-        .map_err(|err| color_eyre::eyre::eyre!("failed to build HTTP client: {err}"))?;
+        .wrap_err("failed to build HTTP client")?;
 
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
@@ -1185,10 +1184,12 @@ async fn finalize_sidecar_download(
     dest: &std::path::Path,
     name: &str,
 ) -> color_eyre::Result<()> {
-    tokio::fs::rename(temp_path, dest).await.map_err(|err| {
-        tracing::warn!(error = %err, "failed to atomically rename {} sidecar", name);
-        color_eyre::eyre::eyre!("failed to rename {} sidecar: {err}", name)
-    })?;
+    tokio::fs::rename(temp_path, dest)
+        .await
+        .inspect_err(|err| {
+            tracing::warn!(error = %err, "failed to atomically rename {} sidecar", name);
+        })
+        .wrap_err_with(|| format!("failed to rename {name} sidecar"))?;
     tracing::info!(path = %dest.display(), "downloaded {} sidecar", name);
     Ok(())
 }
@@ -1235,9 +1236,11 @@ async fn fetch_expected_digest(
     name: &str,
 ) -> color_eyre::Result<[u8; 32]> {
     let checksum_url = format!("{url}.sha256");
-    let response = client.get(&checksum_url).send().await.map_err(|err| {
-        color_eyre::eyre::eyre!("failed to download {name} sidecar checksum: {err}")
-    })?;
+    let response = client
+        .get(&checksum_url)
+        .send()
+        .await
+        .wrap_err_with(|| format!("failed to download {name} sidecar checksum"))?;
     if !response.status().is_success() {
         return Err(color_eyre::eyre::eyre!(
             "failed to download {} sidecar checksum: HTTP {}",
@@ -1255,7 +1258,7 @@ async fn fetch_expected_digest(
     )
     .await?;
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| color_eyre::eyre::eyre!("{name} sidecar checksum is not text"))?;
+        .wrap_err_with(|| format!("{name} sidecar checksum is not text"))?;
     parse_sha256_hex(text).wrap_err_with(|| format!("invalid checksum for the {name} sidecar"))
 }
 
@@ -1291,8 +1294,7 @@ async fn read_body_capped(
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let chunk =
-            chunk.map_err(|err| color_eyre::eyre::eyre!("failed to read {label}: {err}"))?;
+        let chunk = chunk.wrap_err_with(|| format!("failed to read {label}"))?;
         if bytes.len() + chunk.len() > max_bytes {
             return Err(color_eyre::eyre::eyre!(
                 "{} too large: exceeds {} bytes during streaming",
@@ -1338,7 +1340,7 @@ async fn download_sidecar_once(
         .get(url)
         .send()
         .await
-        .map_err(|err| color_eyre::eyre::eyre!("failed to download {} sidecar: {err}", name))?;
+        .wrap_err_with(|| format!("failed to download {name} sidecar"))?;
 
     if !response.status().is_success() {
         return Err(color_eyre::eyre::eyre!(
@@ -1368,9 +1370,9 @@ async fn download_sidecar_once(
     let expected = fetch_expected_digest(client, url, name).await?;
     verify_sha256(&bytes, &expected, name)?;
 
-    tokio::fs::write(temp_path, &bytes).await.map_err(|err| {
-        color_eyre::eyre::eyre!("failed to write {} sidecar to temp file: {err}", name)
-    })?;
+    tokio::fs::write(temp_path, &bytes)
+        .await
+        .wrap_err_with(|| format!("failed to write {name} sidecar to temp file"))?;
 
     Ok(())
 }
@@ -1427,7 +1429,7 @@ fn find_command_providers(
         Ok(index) => {
             let providers = index
                 .lookup_command(command.as_bytes())
-                .map_err(|err| color_eyre::eyre::eyre!("command index lookup failed: {err}"))?;
+                .wrap_err("command index lookup failed")?;
             Ok(finalize_providers(providers))
         }
         Err(nixdex_core::command_index::Error::Missing { .. }) => {
@@ -1436,7 +1438,7 @@ fn find_command_providers(
         }
         Err(err) => {
             // Unreadable sidecar: behave as "no providers" rather than failing.
-            eprintln!("warning: command index unreadable: {err}");
+            tracing::warn!(error = %err, "command index unreadable; treating as no providers");
             Ok(Vec::new())
         }
     }
@@ -1566,7 +1568,7 @@ fn find_command_providers_scan(
 
     let results = reader
         .search_entries(&re, None, None, None, None)
-        .map_err(|err| color_eyre::eyre::eyre!("search failed: {err}"))?;
+        .wrap_err("search failed")?;
 
     let mut providers: Vec<nixdex_core::StorePath> = results
         .into_iter()
@@ -1918,16 +1920,7 @@ struct Opts {
 
 #[tokio::main]
 async fn main() -> color_eyre::Result<()> {
-    // The result is discarded because `nixdex locate` is reachable both as a
-    // subcommand here and as its own binary, and `locate::run` installs the
-    // handler too. A second install is an error, not a failure worth aborting
-    // on: the only cost of losing this race is the default `Debug` report.
-    let _ = color_eyre::install();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
-        )
-        .init();
+    nixdex_cli::init_telemetry("warn");
 
     let opts = Opts::parse();
 

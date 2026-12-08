@@ -1,0 +1,2 @@
+- Route `nixdex`, `nix-index`, `nix-locate`, and `nixdex-daemon` tracing output explicitly to stderr with TTY-aware ANSI formatting and shared telemetry initialization (`nixdex_cli::init_telemetry`).
+- Replace `Box<dyn std::error::Error + Send + Sync>` in `nixdex_core::Error::{CreateFile, WriteFile}` with concrete `std::io::Error` sources, preserve `color_eyre` error chains via `.wrap_err`/`.wrap_err_with`, and convert ad-hoc diagnostic `eprintln!` warnings to `tracing::warn!`.
