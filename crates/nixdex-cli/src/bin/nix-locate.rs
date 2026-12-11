@@ -17,6 +17,8 @@ fn nix_index_default_db_dir() -> &'static OsStr {
 
 #[tokio::main]
 async fn main() -> color_eyre::Result<()> {
+    nixdex_cli::init_telemetry("warn");
+
     let mut cmd = nixdex_cli::locate::Opts::command();
     cmd = cmd.mut_arg("database", |arg| {
         arg.default_value_os(nix_index_default_db_dir())

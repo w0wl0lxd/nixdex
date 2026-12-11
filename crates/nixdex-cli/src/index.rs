@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use clap::Parser;
 use color_eyre::eyre::WrapErr;
-use tracing_subscriber::EnvFilter;
 
 /// Maximum number of concurrent HTTP requests the indexer may make.
 const MAX_JOBS: usize = 1000;
@@ -212,10 +211,7 @@ pub struct Args {
 
 /// Run the index build.
 pub async fn run(args: Args) -> color_eyre::Result<()> {
-    let _ = color_eyre::install().ok();
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env())
-        .try_init();
+    crate::init_telemetry("warn");
 
     if args.download_prebuilt {
         let config = nixdex_core::prebuilt::PrebuiltConfig {

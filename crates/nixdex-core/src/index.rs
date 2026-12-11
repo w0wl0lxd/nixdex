@@ -187,7 +187,7 @@ impl IndexBuilder {
                 .await
                 .map_err(|source| Error::CreateFile {
                     path: path.clone(),
-                    source: Box::new(source),
+                    source,
                 })?;
             let mut writer = BufWriter::new(file);
             let mut rx = rx;
@@ -198,19 +198,19 @@ impl IndexBuilder {
                     .await
                     .map_err(|source| Error::WriteFile {
                         path: path.clone(),
-                        source: Box::new(source),
+                        source,
                     })?;
                 writer
                     .write_all(b"\n")
                     .await
                     .map_err(|source| Error::WriteFile {
                         path: path.clone(),
-                        source: Box::new(source),
+                        source,
                     })?;
             }
             writer.flush().await.map_err(|source| Error::WriteFile {
                 path: path.clone(),
-                source: Box::new(source),
+                source,
             })?;
             Ok(())
         })
@@ -729,6 +729,56 @@ mod tests {
         assert_eq!(opts.nixpkgs, "<nixpkgs>");
         assert!(!opts.path_cache);
         assert!(opts.main_program);
+    }
+
+    #[tokio::test]
+    async fn spawn_meta_writer_writes_jsonl_and_reports_io_error_on_missing_dir() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let opts = UpdateOptions {
+            database: dir.path().to_path_buf(),
+            ..UpdateOptions::default()
+        };
+        let builder = IndexBuilder::new(opts);
+        let (tx, rx) = mpsc::channel(4);
+        let handle = builder.spawn_meta_writer(rx);
+        tx.send(nixpkgs::PackageMeta {
+            attr: String::from("hello"),
+            name: String::from("hello-2.12"),
+            description: Some(String::from("Greeting")),
+            main_program: Some(String::from("hello")),
+            license: None,
+            homepage: None,
+            maintainers: None,
+            platforms: None,
+        })
+        .await
+        .expect("send meta");
+        drop(tx);
+        handle
+            .await
+            .expect("join meta writer")
+            .expect("write packages.json");
+        let written = std::fs::read_to_string(dir.path().join(PACKAGES_JSON))
+            .expect("read written packages.json");
+        assert!(written.contains("\"hello\""));
+
+        let missing_opts = UpdateOptions {
+            database: dir.path().join("nonexistent-subdir"),
+            ..UpdateOptions::default()
+        };
+        let missing_builder = IndexBuilder::new(missing_opts);
+        let (_tx2, rx2) = mpsc::channel(1);
+        let err = missing_builder
+            .spawn_meta_writer(rx2)
+            .await
+            .expect("join failing writer")
+            .expect_err("missing parent dir must return CreateFile error");
+        match err {
+            Error::CreateFile { source, .. } => {
+                assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+            }
+            other => panic!("expected Error::CreateFile, got: {other:?}"),
+        }
     }
 
     /// Networked end-to-end smoke test against the public binary cache.

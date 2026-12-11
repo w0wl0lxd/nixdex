@@ -7,7 +7,6 @@ use std::str::FromStr;
 
 use clap::Parser;
 use color_eyre::eyre::WrapErr;
-use tracing_subscriber::EnvFilter;
 
 use nixdex_core::database::{SearchMode, SearchOptions, SearchSort};
 use nixdex_core::{ALL_FILE_TYPES, FileType};
@@ -305,8 +304,9 @@ fn process_args(matches: Opts) -> color_eyre::Result<ProcessedArgs> {
     };
 
     let sort = match matches.sort {
-        Some(s) => SearchSort::from_str(&s)
-            .map_err(|err| color_eyre::eyre::eyre!("invalid --sort value '{s}': {err}"))?,
+        Some(s) => {
+            SearchSort::from_str(&s).wrap_err_with(|| format!("invalid --sort value '{s}'"))?
+        }
         None => SearchSort::None,
     };
 
@@ -340,10 +340,7 @@ fn process_args(matches: Opts) -> color_eyre::Result<ProcessedArgs> {
 /// Prefers a resident daemon (auto-spawning one if none is listening) for warm
 /// sub-100ms queries, and falls back to a local search on any daemon failure.
 pub async fn run(matches: Opts) -> color_eyre::Result<()> {
-    let _ = color_eyre::install().ok();
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env())
-        .try_init();
+    crate::init_telemetry("warn");
 
     if matches.batch {
         let args = process_args(matches)?;
@@ -384,7 +381,10 @@ pub async fn run(matches: Opts) -> color_eyre::Result<()> {
                 return Ok(());
             }
             Err(err) => {
-                eprintln!("nix-locate: daemon unavailable ({err}); falling back to local search");
+                tracing::warn!(
+                    error = %err,
+                    "nix-locate: daemon unavailable; falling back to local search"
+                );
             }
         }
     }
@@ -538,5 +538,22 @@ mod tests {
         ])
         .expect("parse with explicit db");
         assert_eq!(opts.database, PathBuf::from("/tmp/nix-locate-explicit"));
+    }
+
+    #[test]
+    fn process_args_invalid_sort_preserves_error_source() {
+        let opts = Opts::try_parse_from(["nix-locate", "--sort", "bogus", "somepattern"])
+            .expect("parse opts");
+        let Err(err) = process_args(opts) else {
+            panic!("invalid --sort must fail");
+        };
+        assert!(
+            err.to_string().contains("invalid --sort value 'bogus'"),
+            "unexpected error message: {err}"
+        );
+        assert!(
+            err.chain().nth(1).is_some(),
+            "wrapped error should preserve its underlying source"
+        );
     }
 }

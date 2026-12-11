@@ -89,7 +89,7 @@ pub enum Error {
         path: PathBuf,
         /// Underlying I/O error.
         #[source]
-        source: Box<dyn std::error::Error + Send + Sync>,
+        source: io::Error,
     },
 
     /// Writing a file failed.
@@ -99,7 +99,7 @@ pub enum Error {
         path: PathBuf,
         /// Underlying I/O error.
         #[source]
-        source: Box<dyn std::error::Error + Send + Sync>,
+        source: io::Error,
     },
 
     /// Serializing package metadata failed.
