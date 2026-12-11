@@ -116,7 +116,10 @@ jobs:
         timeout-minutes: 25
         # Each query takes seconds on a hosted runner, and the script runs 6
         # queries against 2 tools; fewer runs keep the job well under the timeout.
+        # Disable daemon auto-spawn so cold-query parity is measured without
+        # triggering background sidecar generation that OOMs the 16 GiB runner.
         env:
+          NIXDEX_NO_DAEMON: 1
           WARMUP: 1
           MIN_RUNS: 3
         run: bash scripts/benchmark-locate.sh
