@@ -2052,4 +2052,123 @@ mod tests {
             "unexpected error: {err}"
         );
     }
+
+    async fn spawn_sidecar_server(
+        body: Vec<u8>,
+        checksum: Vec<u8>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let handle = tokio::spawn(async move {
+            for _ in 0..2 {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 1024];
+                let n = match stream.read(&mut buf).await {
+                    Ok(n) => n,
+                    Err(_) => 0,
+                };
+                let slice = match buf.get(..n) {
+                    Some(s) => s,
+                    None => &[],
+                };
+                let req = String::from_utf8_lossy(slice);
+                let payload = if req.starts_with("GET /sidecar.sha256 ") {
+                    &checksum
+                } else {
+                    &body
+                };
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = stream.write_all(header.as_bytes()).await;
+                let _ = stream.write_all(payload).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        (format!("http://{addr}/sidecar"), handle)
+    }
+
+    #[tokio::test]
+    async fn sidecar_download_and_finalize_round_trip() {
+        use sha2::Digest;
+
+        let payload = b"NXHShello-sidecar".to_vec();
+        let digest = sha2::Sha256::digest(&payload);
+        let mut hex = String::with_capacity(64);
+        for b in digest {
+            let _ = std::fmt::Write::write_fmt(&mut hex, format_args!("{b:02x}"));
+        }
+        let (url, server) =
+            spawn_sidecar_server(payload.clone(), format!("{hex}\n").into_bytes()).await;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("files.history");
+        super::download_sidecar_with_retry(&url, &dest, b"NXHS", 1024, "history")
+            .await
+            .expect("sidecar download succeeds");
+        server.await.expect("server exits");
+
+        let installed = std::fs::read(&dest).expect("read installed sidecar");
+        assert_eq!(installed, payload);
+    }
+
+    #[tokio::test]
+    async fn fetch_expected_digest_rejects_non_utf8_checksum() {
+        let (url, server) = spawn_sidecar_server(b"NXHS".to_vec(), vec![0xff, 0xfe]).await;
+        let client = reqwest::Client::new();
+        let err = super::fetch_expected_digest(&client, &url, "history")
+            .await
+            .expect_err("non-utf8 checksum must fail");
+        server.abort();
+        assert!(
+            err.to_string().contains("checksum is not text"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            err.chain().nth(1).is_some(),
+            "wrapped utf8 error should preserve its source"
+        );
+    }
+
+    #[tokio::test]
+    async fn finalize_sidecar_download_wraps_rename_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("does-not-exist.tmp");
+        let dest = dir.path().join("files.history");
+        let err = super::finalize_sidecar_download(&missing, &dest, "history")
+            .await
+            .expect_err("missing temp file must fail rename");
+        assert!(
+            err.to_string().contains("failed to rename history sidecar"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            err.chain().nth(1).is_some(),
+            "wrapped rename error should preserve io::Error source"
+        );
+    }
+
+    #[test]
+    fn find_command_providers_treats_corrupt_sidecar_as_empty() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Write truncated/corrupt command index sidecars so CommandIndex::open
+        // returns Error::Corrupt rather than Error::Missing.
+        for name in [
+            nixdex_core::command_index::FST_FILE,
+            nixdex_core::command_index::POSTINGS_FILE,
+            nixdex_core::command_index::PROVIDERS_FILE,
+        ] {
+            std::fs::write(dir.path().join(name), b"corrupt").expect("write corrupt sidecar");
+        }
+        let providers = super::find_command_providers("ls", dir.path())
+            .expect("corrupt command sidecar should fall back to empty");
+        assert!(providers.is_empty());
+    }
 }

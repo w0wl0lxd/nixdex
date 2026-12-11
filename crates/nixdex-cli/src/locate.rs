@@ -539,4 +539,19 @@ mod tests {
         .expect("parse with explicit db");
         assert_eq!(opts.database, PathBuf::from("/tmp/nix-locate-explicit"));
     }
+
+    #[test]
+    fn process_args_invalid_sort_preserves_error_source() {
+        let opts = Opts::try_parse_from(["nix-locate", "--sort", "bogus", "somepattern"])
+            .expect("parse opts");
+        let err = process_args(opts).expect_err("invalid --sort must fail");
+        assert!(
+            err.to_string().contains("invalid --sort value 'bogus'"),
+            "unexpected error message: {err}"
+        );
+        assert!(
+            err.chain().nth(1).is_some(),
+            "wrapped error should preserve its underlying source"
+        );
+    }
 }
