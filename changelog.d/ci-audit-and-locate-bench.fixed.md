@@ -1,0 +1,2 @@
+- Update `serde_json` to `1.0.157` (fixing RUSTSEC-2026-0649, RUSTSEC-2026-0650, and RUSTSEC-2026-0659) and move `serde`, `serde_core`, `serde_derive`, and `pin-project-lite` off yanked releases in `Cargo.lock`.
+- Pass `--no-daemon` and `NIXDEX_NO_DAEMON=1` in the locate benchmark so `nixdex locate` does not auto-spawn a background daemon that OOMs the GitHub Actions runner while building sidecars for the upstream prebuilt index.
