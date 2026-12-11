@@ -544,7 +544,9 @@ mod tests {
     fn process_args_invalid_sort_preserves_error_source() {
         let opts = Opts::try_parse_from(["nix-locate", "--sort", "bogus", "somepattern"])
             .expect("parse opts");
-        let err = process_args(opts).expect_err("invalid --sort must fail");
+        let Err(err) = process_args(opts) else {
+            panic!("invalid --sort must fail");
+        };
         assert!(
             err.to_string().contains("invalid --sort value 'bogus'"),
             "unexpected error message: {err}"
