@@ -56,7 +56,11 @@ for entry in "${QUERIES[@]}"; do
     flags=""
   fi
 
-  nixdex_cmd="\"$NIXDEX\" locate -d \"$DB_DIR\""
+  # Run local searches directly (`--no-daemon`) so the benchmark measures cold
+  # query parity against upstream `nix-locate` without auto-spawning a detached
+  # background daemon on the first invocation (which tries to build all heavy
+  # sidecars for the ~113 MiB upstream v1 index and OOM-kills the runner).
+  nixdex_cmd="\"$NIXDEX\" locate --no-daemon -d \"$DB_DIR\""
   nixlocate_cmd="nix-locate -d \"$DB_DIR\""
 
   if [[ "$flags" == "r" ]]; then
